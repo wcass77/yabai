@@ -109,6 +109,32 @@ static void window_did_receive_focus(struct window_manager *wm, struct mouse_sta
     }
 }
 
+//
+// NOTE(wcass77): An app can show its first window before yabai observes it (e.g. an
+// Electron app relaunching), so kAXWindowCreatedNotification is never delivered and the
+// window stays untracked until yabai restarts. When such a window gains focus, its AX
+// element is reachable directly, so treat it as newly created. WINDOW_CREATED ignores
+// windows that are already tracked, and the lost focus event recorded by the caller is
+// replayed once the window is added.
+//
+
+static void recover_untracked_focused_window(struct application *application, uint32_t window_id)
+{
+    if (!application || !window_id) return;
+
+    CFTypeRef window_ref = NULL;
+    AXUIElementCopyAttributeValue(application->ref, kAXFocusedWindowAttribute, &window_ref);
+    if (!window_ref) return;
+
+    if (ax_window_id(window_ref) != window_id) {
+        CFRelease(window_ref);
+        return;
+    }
+
+    debug("%s: %s %d was never tracked, treating it as created\n", __FUNCTION__, application->name, window_id);
+    event_loop_post(&g_event_loop, WINDOW_CREATED, (void *) window_ref, 0);
+}
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 static EVENT_HANDLER(APPLICATION_LAUNCHED)
@@ -439,6 +465,7 @@ static EVENT_HANDLER(APPLICATION_FRONT_SWITCHED)
         }
 
         window_manager_add_lost_focused_event(&g_window_manager, application_focused_window_id);
+        recover_untracked_focused_window(application, application_focused_window_id);
         return;
     }
 
@@ -652,6 +679,7 @@ static EVENT_HANDLER(WINDOW_FOCUSED)
     struct window *window = window_manager_find_window(&g_window_manager, window_id);
     if (!window) {
         window_manager_add_lost_focused_event(&g_window_manager, window_id);
+        recover_untracked_focused_window(window_manager_find_application(&g_window_manager, g_process_manager.front_pid), window_id);
         return;
     }
 
