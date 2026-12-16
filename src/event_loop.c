@@ -648,10 +648,30 @@ static EVENT_HANDLER(WINDOW_DESTROYED)
 
     debug("%s: %s %d\n", __FUNCTION__, window->application ? window->application->name : "<unknown>", window->id);
 
+    //
+    // NOTE: When the focused window of an app closes and the app has no other window to take
+    // over, macOS leaves the app frontmost with no focused window. Hand focus to the window that
+    // takes over the closed window's place: the newly centered column in a scroll space, or the
+    // window now covering the closed window's area in a bsp/stack space.
+    //
+
+    uint32_t successor_id = 0;
     struct view *view = window_manager_find_managed_window(&g_window_manager, window);
     if (view) {
+        bool refocus = view->layout != VIEW_FLOAT &&
+                       window->id == g_window_manager.focused_window_id &&
+                       space_is_visible(view->sid);
+
+        struct area removed_area = {0};
+        if (refocus && view->layout != VIEW_SCROLL) {
+            struct window_node *node = view_find_window_node(view, window->id);
+            if (node) removed_area = node->area;
+        }
+
         space_manager_untile_window(view, window);
         window_manager_remove_managed_window(&g_window_manager, window->id);
+
+        if (refocus) successor_id = view_find_focus_successor(view, removed_area);
     }
 
     if (g_mouse_state.window == window) g_mouse_state.window = NULL;
@@ -665,6 +685,14 @@ static EVENT_HANDLER(WINDOW_DESTROYED)
     window_manager_remove_window(&g_window_manager, window->id);
     window_unobserve(window);
     window_destroy(window);
+
+    if (successor_id) {
+        struct window *successor = window_manager_find_window(&g_window_manager, successor_id);
+        if (successor && successor->application) {
+            debug("%s: focusing successor %d\n", __FUNCTION__, successor_id);
+            window_manager_focus_window_with_raise(&successor->application->psn, successor->id, successor->ref);
+        }
+    }
 
     if (workspace_is_macos_sequoia() || workspace_is_macos_tahoe()) {
         update_window_notifications();

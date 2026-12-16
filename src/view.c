@@ -1241,6 +1241,32 @@ bool view_set_focused_window(struct view *view, uint32_t window_id)
     return true;
 }
 
+uint32_t view_find_focus_successor(struct view *view, struct area removed_area)
+{
+    if (view_is_scroll_layout(view)) {
+        if (!in_range_ie(view->scroll.focused_index, 0, scroll_column_count(view))) return 0;
+        return view->scroll.column_list[view->scroll.focused_index].window_id;
+    }
+
+    if (!view->root) return 0;
+
+    float cx = removed_area.x + removed_area.w * 0.5f;
+    float cy = removed_area.y + removed_area.h * 0.5f;
+
+    struct window_node *fallback = NULL;
+    for (struct window_node *node = window_node_find_first_leaf(view->root); node; node = window_node_find_next_leaf(node)) {
+        if (!node->window_count) continue;
+        if (!fallback) fallback = node;
+
+        if (cx >= node->area.x && cx < node->area.x + node->area.w &&
+            cy >= node->area.y && cy < node->area.y + node->area.h) {
+            return node->window_order[0];
+        }
+    }
+
+    return fallback ? fallback->window_order[0] : 0;
+}
+
 bool view_scroll_step(struct view *view, int direction)
 {
     if (!view_is_scroll_layout(view)) return false;

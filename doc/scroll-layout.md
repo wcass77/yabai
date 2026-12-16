@@ -112,6 +112,8 @@ When a managed scroll window is removed, its column is removed. Focus moves pred
 - removing a column before the focused column shifts the focused index left
 - removing the final column leaves no focused column
 
+When the closed window had keyboard focus and its space is visible, yabai also gives macOS focus to the newly focused column's window. Without this, macOS leaves the closed window's app frontmost with no focused window whenever that app has no other window. BSP and stack spaces get the same treatment: focus moves to the window that now covers the closed window's area.
+
 ## Swap and Warp
 
 `window --swap` works within a single scroll space by swapping column order. If either swapped window is focused, focus transfers to the other swapped window so the focused visual position remains natural.

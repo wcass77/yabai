@@ -20,6 +20,7 @@ typedef TEST_SIG(function);
     TEST_ENTRY(display_area_is_in_direction)                   \
     TEST_ENTRY(closest_display_in_direction)                   \
     TEST_ENTRY(bsp_insert_orders_above_zoomed_sibling)       \
+    TEST_ENTRY(bsp_focus_successor_covers_removed_area)        \
     TEST_ENTRY(scroll_window_order_navigation)                 \
     TEST_ENTRY(scroll_viewport_centering_and_edge_peek)        \
     TEST_ENTRY(scroll_focus_index_after_removal)               \
@@ -29,6 +30,7 @@ typedef TEST_SIG(function);
     TEST_ENTRY(scroll_focused_insert_updates_focus)             \
     TEST_ENTRY(scroll_warp_moves_in_both_directions)           \
     TEST_ENTRY(scroll_warp_preserves_unmoved_focus)             \
+    TEST_ENTRY(scroll_focus_successor_is_centered_column)       \
     TEST_ENTRY(display_local_user_space_navigation)             \
     TEST_ENTRY(display_local_user_space_navigation_wrappers)
 

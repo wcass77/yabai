@@ -284,3 +284,20 @@ TEST_FUNC(display_local_user_space_navigation_wrappers,
     ts_reset();
     space_manager_set_test_display_user_spaces(0, NULL, 0, NULL, 0);
 });
+
+TEST_FUNC(scroll_focus_successor_is_centered_column,
+{
+    struct view view = {0};
+    view.layout = VIEW_SCROLL;
+    view.scroll.focused_index = 1;
+
+    buf_push(view.scroll.column_list, ((struct scroll_column) { .window_id = 11 }));
+    buf_push(view.scroll.column_list, ((struct scroll_column) { .window_id = 22 }));
+
+    TEST_CHECK(view_find_focus_successor(&view, make_area(0, 0, 0, 0)), 22);
+
+    view.scroll.focused_index = -1;
+    TEST_CHECK(view_find_focus_successor(&view, make_area(0, 0, 0, 0)), 0);
+
+    buf_free(view.scroll.column_list);
+});

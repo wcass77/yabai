@@ -32,7 +32,7 @@ make -C tests
 make
 ```
 
-The current test suite includes 14 tests after the BSP hidden sibling regression and scroll layout tests.
+The current test suite includes 16 tests after the BSP hidden sibling regression, scroll layout, and focus-successor tests.
 
 ## Commit Signing
 

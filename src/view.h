@@ -276,6 +276,7 @@ bool view_warp_window_order(struct view *view, uint32_t a_id, uint32_t b_id);
 bool view_resize_window(struct view *view, uint32_t window_id, int direction, float dx, float dy);
 bool view_set_focused_window(struct view *view, uint32_t window_id);
 bool view_scroll_step(struct view *view, int direction);
+uint32_t view_find_focus_successor(struct view *view, struct area removed_area);
 
 void view_serialize(FILE *rsp, struct view *view, uint64_t flags);
 bool view_is_invalid(struct view *view);

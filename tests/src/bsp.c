@@ -87,3 +87,55 @@ TEST_FUNC(bsp_insert_orders_above_zoomed_sibling,
 
     pop_bsp_global_state(state);
 });
+
+static struct area make_area(float x, float y, float w, float h)
+{
+    return (struct area) { .x = x, .y = y, .w = w, .h = h };
+}
+
+TEST_FUNC(bsp_focus_successor_covers_removed_area,
+{
+    struct view view = {0};
+    struct window_node root = {0};
+    struct window_node left = {0};
+    struct window_node right = {0};
+
+    view.layout = VIEW_BSP;
+    view.root = &root;
+
+    root.area = make_area(0, 0, 100, 100);
+    root.left = &left;
+    root.right = &right;
+
+    left.parent = &root;
+    left.area = make_area(0, 0, 50, 100);
+    left.window_order[0] = 11;
+    left.window_count = 1;
+
+    right.parent = &root;
+    right.area = make_area(50, 0, 50, 100);
+    right.window_order[0] = 33;
+    right.window_order[1] = 22;
+    right.window_count = 2;
+
+    // A removed window whose old area now lies inside the right node hands focus to its top stacked window.
+    TEST_CHECK(view_find_focus_successor(&view, make_area(50, 50, 50, 50)), 33);
+    TEST_CHECK(view_find_focus_successor(&view, make_area(0, 0, 50, 50)), 11);
+
+    // Without a covering node, fall back to the first leaf that has a window.
+    TEST_CHECK(view_find_focus_successor(&view, make_area(500, 500, 10, 10)), 11);
+
+    // A single remaining leaf (the removed window's sibling took over the root).
+    struct view single = {0};
+    struct window_node only = {0};
+    single.layout = VIEW_BSP;
+    single.root = &only;
+    only.area = make_area(0, 0, 100, 100);
+    only.window_order[0] = 44;
+    only.window_count = 1;
+    TEST_CHECK(view_find_focus_successor(&single, make_area(50, 0, 50, 100)), 44);
+
+    // An empty space has no successor.
+    only.window_count = 0;
+    TEST_CHECK(view_find_focus_successor(&single, make_area(0, 0, 100, 100)), 0);
+});
