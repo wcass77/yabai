@@ -1,6 +1,6 @@
 # yabai-dev
 
-`yabai-dev` is the development launcher used by this fork to build, sign, activate, and roll back local yabai worktrees. It keeps the user-facing `yabai` command stable while allowing the active binary to point at any checkout or worktree.
+`yabai-dev` is the development launcher used by this fork to build, sign, activate, and roll back local yabai worktrees. It keeps the user-facing `yabai` command and its macOS Accessibility grant stable while letting any checkout or worktree supply the active binary.
 
 This document describes the behavior of the `yabai-dev` helper currently installed at `~/.local/bin/yabai-dev`.
 
@@ -12,7 +12,8 @@ This document describes the behavior of the `yabai-dev` helper currently install
 | --- | --- |
 | `~/.local/bin/yabai-dev` | User command for this helper. |
 | `~/.local/bin/yabai` | Symlink to the active dev yabai binary. |
-| `~/.config/yabai/dev/bin/yabai` | Stable launch target. This is a symlink to the active worktree's `bin/yabai`. |
+| `~/.config/yabai/dev/bin/yabai` | Stable launch target. A regular file: activation copies the signed build here. |
+| `~/.config/yabai/dev/bin/yabai.previous` | The binary that was active before the last activation, used by `rollback`. |
 | `~/.config/yabai/dev/state/` | Active/previous worktree state. |
 | `~/.config/yabai/dev/log/` | Temporary files and generated sudoers snippets. |
 | `~/Library/LaunchAgents/com.asmvik.yabai.plist` | Launch agent for the dev service. |
@@ -37,7 +38,7 @@ The default signing identity is `yabai-cert`, or the value of `YABAI_CERT` if se
 
 ### `yabai-dev activate [options]`
 
-Builds, signs, points the stable symlink at the current checkout, updates sudoers, loads the scripting addition, restarts launchd, and verifies that yabai responds to `query --displays`.
+Builds, signs, copies the binary to the stable path, updates sudoers if needed, loads the scripting addition, restarts launchd, and verifies that yabai responds to `query --displays`.
 
 When `--no-build` is supplied, activation uses the existing `./bin/yabai` exactly as it is. It does not rebuild or re-sign the binary.
 
@@ -73,7 +74,7 @@ yabai-dev rebuild --debug
 
 ### `yabai-dev rollback`
 
-Activates the recorded previous worktree. If that worktree already has `bin/yabai`, rollback uses `--no-build`; otherwise it rebuilds.
+Restores `yabai.previous`, the binary that was active before the last activation, without rebuilding. Running it twice swaps back. Accepts `--no-restart`.
 
 ```sh
 yabai-dev rollback
@@ -84,7 +85,7 @@ yabai-dev rollback
 Prints the current dev state and health checks:
 
 - active and previous worktrees
-- stable symlink target
+- which build the stable binary was copied from
 - active version and sha256
 - codesign verification
 - sudoers / scripting-addition load status
@@ -111,7 +112,7 @@ yabai-dev stop
 
 ## Activation Details
 
-macOS grants Accessibility to the real path behind `~/.config/yabai/dev/bin/yabai` and to its signing certificate. Rebuilding in the same checkout and signing with the same identity keeps the grant. Activating a different checkout or worktree changes the real path, so yabai cannot start until the new path is approved in System Settings. Activate from `~/code/yabai`.
+macOS ties the Accessibility grant to the binary's real path and signing certificate. Activation copies every build to the same stable path and signs it with the same identity, so any checkout or worktree can be activated without a new approval. The binary must stay a regular file there. A symlink would make macOS check the grant against the build's own path instead.
 
 Activation performs these steps in order:
 
@@ -119,9 +120,9 @@ Activation performs these steps in order:
 2. Build `bin/yabai` unless `--no-build` is supplied.
 3. Clear quarantine attributes and codesign the binary when a build was performed.
 4. Verify the binary's code signature.
-5. Point `~/.config/yabai/dev/bin/yabai` at the checkout's `bin/yabai`.
-6. Generate a sudoers line for the active binary hash.
-7. Install `/private/etc/sudoers.d/yabai`.
+5. Save the current stable binary as `yabai.previous`, then copy the checkout's `bin/yabai` to `~/.config/yabai/dev/bin/yabai`. Both copies are renamed into place.
+6. If `sudo -n` cannot already run the new binary with `--load-sa`, generate a sudoers line for its hash.
+7. Install `/private/etc/sudoers.d/yabai`. With `SUDO_ASKPASS` set, this uses `sudo -A`, so it works without a terminal.
 8. Run `sudo -n ~/.config/yabai/dev/bin/yabai --load-sa`.
 9. Update dev state files.
 10. Restart launchd unless `--no-restart` is supplied.
