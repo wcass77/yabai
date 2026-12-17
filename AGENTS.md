@@ -62,7 +62,7 @@ Useful checks:
 ```sh
 yabai-dev status
 yabai -m query --displays
-readlink ~/.config/yabai/dev/bin/yabai
+cat ~/.config/yabai/dev/state/current-binary
 ```
 
 If yabai starts but `query --displays` cannot connect, check for a stale socket or half-started launchd state:
