@@ -6,7 +6,7 @@
 
 #define EXEC_TEST_FD 9
 
-static int exec_test_child_status(bool close_inherited_fds)
+static int exec_test_child_status(bool close_inherited_fds, bool stderr_cloexec)
 {
     int pipefd[2];
     if (pipe(pipefd) == -1) return -1;
@@ -25,6 +25,7 @@ static int exec_test_child_status(bool close_inherited_fds)
         // the test runner's own descriptor table is untouched.
         if (dup2(pipefd[1], EXEC_TEST_FD) == -1) _exit(126);
         fcntl(EXEC_TEST_FD, F_SETFD, 0);
+        if (stderr_cloexec) fcntl(STDERR_FILENO, F_SETFD, FD_CLOEXEC);
 
         if (close_inherited_fds) {
             exec_without_inherited_fds(argv);
@@ -48,6 +49,9 @@ static int exec_test_child_status(bool close_inherited_fds)
 TEST_FUNC(exec_without_inherited_fds_closes_client_sockets,
 {
     // Control: a plain exec keeps the descriptor, so the check can detect a leak.
-    TEST_CHECK(exec_test_child_status(false), 1);
-    TEST_CHECK(exec_test_child_status(true), 0);
+    TEST_CHECK(exec_test_child_status(false, false), 1);
+    TEST_CHECK(exec_test_child_status(true, false), 0);
+
+    // A standard descriptor that is already close-on-exec must stay closed.
+    TEST_CHECK(exec_test_child_status(true, true), 3);
 });

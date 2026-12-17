@@ -63,7 +63,7 @@ void event_signal_flush(void)
 
     //
     // NOTE(wcass77): stdout is fully buffered when it is a log file. Without flushing here,
-    // the child's exit() writes the parent's pending debug output a second time, so the log
+    // the child's own flush writes the parent's pending debug output a second time, so the log
     // shows events repeated once per signal fork.
     //
 
