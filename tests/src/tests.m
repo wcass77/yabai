@@ -14,6 +14,7 @@ typedef TEST_SIG(function);
 #include "area.c"
 #include "bsp.c"
 #include "scroll.c"
+#include "exec.c"
 
 #define TEST_ENTRY(name) { #name, test_##name },
 #define TEST_LIST                                              \
@@ -35,7 +36,8 @@ typedef TEST_SIG(function);
     TEST_ENTRY(scroll_warp_preserves_unmoved_focus)             \
     TEST_ENTRY(scroll_focus_successor_is_centered_column)       \
     TEST_ENTRY(display_local_user_space_navigation)             \
-    TEST_ENTRY(display_local_user_space_navigation_wrappers)
+    TEST_ENTRY(display_local_user_space_navigation_wrappers)    \
+    TEST_ENTRY(exec_without_inherited_fds_closes_client_sockets)
 
 static struct {
     char *name;

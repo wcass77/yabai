@@ -61,6 +61,15 @@ void event_signal_flush(void)
 {
     if (!g_signal_storage.used) return;
 
+    //
+    // NOTE(wcass77): stdout is fully buffered when it is a log file. Without flushing here,
+    // the child's exit() writes the parent's pending debug output a second time, so the log
+    // shows events repeated once per signal fork.
+    //
+
+    fflush(stdout);
+    fflush(stderr);
+
     pid_t pid = fork();
     if (pid) {
         g_signal_storage.used = 0;
@@ -89,7 +98,8 @@ void event_signal_flush(void)
             if (es->arg_name[3]) setenv(es->arg_name[3], es->arg_value[3], 1);
 
             char *exec[] = { "/usr/bin/env", "sh", "-c", signal->command, NULL};
-            exit(execvp(exec[0], exec));
+            exec_without_inherited_fds(exec);
+            _exit(EXIT_FAILURE);
         }
     }
 

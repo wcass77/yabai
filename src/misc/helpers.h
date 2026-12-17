@@ -460,6 +460,34 @@ static bool get_config_file(char *restrict filename, char *restrict buffer, int 
     return file_exists(buffer);
 }
 
+//
+// NOTE(wcass77): Replace the calling (freshly forked) process with argv, closing every
+// descriptor except stdin, stdout and stderr. yabai keeps client reply sockets open while
+// a message waits on the event loop; a forked signal or config command that inherited one
+// kept the client from ever seeing EOF, so `yabai -m query` hung for as long as that command
+// ran. Only returns if the exec failed.
+//
+
+static inline void exec_without_inherited_fds(char **argv)
+{
+    extern char **environ;
+
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT);
+
+    posix_spawn_file_actions_t actions;
+    posix_spawn_file_actions_init(&actions);
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd) {
+        if (fcntl(fd, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&actions, fd);
+    }
+
+    posix_spawn(NULL, argv[0], &actions, &attr, argv, environ);
+
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attr);
+}
+
 static void exec_config_file(char *config_file, int config_file_size)
 {
     if (config_file[0] == '\0' && !get_config_file("yabairc", config_file, config_file_size)) {
@@ -474,12 +502,16 @@ static void exec_config_file(char *config_file, int config_file_size)
         return;
     }
 
+    fflush(stdout);
+    fflush(stderr);
+
     int pid = fork();
     if (pid == 0) {
         char **exec = file_can_execute(config_file)
                     ? (char*[]){ "/usr/bin/env", "sh", "-c", config_file, NULL}
                     : (char*[]){ "/usr/bin/env", "sh", config_file, NULL};
-        exit(execvp(exec[0], exec));
+        exec_without_inherited_fds(exec);
+        _exit(EXIT_FAILURE);
     } else if (pid == -1) {
         warn("yabai: failed to load config file '%s'\n", config_file);
         notify("configuration", "failed to load file '%s'", config_file);
