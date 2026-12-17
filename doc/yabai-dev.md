@@ -111,6 +111,8 @@ yabai-dev stop
 
 ## Activation Details
 
+macOS grants Accessibility to the real path behind `~/.config/yabai/dev/bin/yabai` and to its signing certificate. Rebuilding in the same checkout and signing with the same identity keeps the grant. Activating a different checkout or worktree changes the real path, so yabai cannot start until the new path is approved in System Settings. Activate from `~/code/yabai`.
+
 Activation performs these steps in order:
 
 1. Check SIP/NVRAM requirements.

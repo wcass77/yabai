@@ -32,7 +32,7 @@ make -C tests
 make
 ```
 
-The current test suite includes 16 tests after the BSP hidden sibling regression, scroll layout, and focus-successor tests.
+The current test suite includes 20 tests, covering BSP, scroll layout, focus successors, display navigation, and signal command descriptor inheritance.
 
 ## Commit Signing
 
@@ -50,6 +50,7 @@ This fork uses `yabai-dev` as its active local yabai launcher. See [doc/yabai-de
 
 Important behavior:
 
+- Activate only from `~/code/yabai`. macOS ties the Accessibility grant to the binary's real path and signing certificate. A rebuild at the same path signed with `yabai-cert` keeps the grant. Activating from a git worktree points the stable symlink at a new path, so yabai aborts with "could not access accessibility features" until someone approves it at the Mac. To test a branch, check it out (detached if needed) in `~/code/yabai`.
 - `yabai-dev activate` builds, signs, updates sudoers, loads the scripting addition, and restarts launchd.
 - `yabai-dev activate --no-build` uses the existing `./bin/yabai` without rebuilding or re-signing it.
 - Re-signing changes the binary sha256 and therefore invalidates the sudoers hash.
