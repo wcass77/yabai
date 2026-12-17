@@ -1,0 +1,99 @@
+--- a/src/misc/yabai.h
++++ b/src/misc/yabai.h
+@@ -188,6 +188,76 @@
+   if (border) pthread_mutex_unlock(&border->mutex);
+ }
+ 
++// Instant scroll messages are distinct from the animation proxy protocol.
++// The main run loop owns the pending batch. Never retain border pointers
++// across messages: a window may close or have its border recreated.
++struct scroll_border_message {
++  uint32_t event;
++  uint32_t focus;
++  uint32_t count;
++  uint32_t windows[512];
++};
++
++static struct scroll_border_message pending_scroll;
++static uint64_t scroll_generation;
++
++static void update_scroll(struct table* windows, bool reveal) {
++  for (uint32_t i = 0; i < pending_scroll.count; ++i) {
++    uint32_t wid = pending_scroll.windows[i];
++    struct border* border = table_find(windows, &wid);
++    if (!border) continue;
++    pthread_mutex_lock(&border->mutex);
++    if (border->wid && !border->external_proxy_wid) {
++      if (reveal) {
++        SLSSetWindowAlpha(border->cid, border->wid, 1.f);
++      } else {
++        border->focused = wid == pending_scroll.focus;
++        border->needs_redraw = true;
++        border_update(border, false);
++      }
++    }
++    pthread_mutex_unlock(&border->mutex);
++  }
++  if (reveal) pending_scroll.count = 0;
++}
++
++static void handle_scroll(struct table* windows, const struct scroll_border_message* msg) {
++  if (!msg->count || msg->count > 512) return;
++  if (msg->event == 0x53435232) { // SCR2
++    // Repainting a border and making it opaque in the same turn can
++    // present its old color for a frame. Only the reveal is delayed.
++    update_scroll(windows, false);
++    uint64_t generation = scroll_generation;
++    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_MSEC),
++                   dispatch_get_main_queue(), ^{
++      if (generation == scroll_generation) update_scroll(windows, true);
++    });
++    return;
++  }
++  if (msg->event != 0x53435231) return; // SCR1
++  update_scroll(windows, true);
++  pending_scroll = *msg;
++  for (uint32_t i = 0; i < pending_scroll.count; ++i) {
++    struct border* border = table_find(windows, &pending_scroll.windows[i]);
++    if (!border) continue;
++    pthread_mutex_lock(&border->mutex);
++    if (border->wid && !border->external_proxy_wid)
++      SLSSetWindowAlpha(border->cid, border->wid, 0.f);
++    pthread_mutex_unlock(&border->mutex);
++  }
++
++  // Recover if yabai exits mid-move or the nonblocking end message was lost.
++  uint64_t generation = ++scroll_generation;
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC),
++                 dispatch_get_main_queue(), ^{
++    if (generation == scroll_generation && pending_scroll.count) {
++      update_scroll(windows, false);
++      update_scroll(windows, true);
++      windows_determine_and_focus_active_window(windows);
++    }
++  });
++}
++
+ static void yabai_message(CFMachPortRef port, void* data, CFIndex size, void* context) {
+   if (size == sizeof(struct mach_message)) {
+     struct mach_message* message = data;
+@@ -199,7 +269,9 @@
+       uint32_t real_wid[512];
+     };
+ 
+-    if (message->descriptor.size == sizeof(struct payload)) {
++    if (message->descriptor.size == sizeof(struct scroll_border_message)) {
++      handle_scroll(context, message->descriptor.address);
++    } else if (message->descriptor.size == sizeof(struct payload)) {
+       struct payload* payload = message->descriptor.address;
+       if (payload->event == 1325) {
+         for (int i = 0; i < payload->count; i++) {
+@@ -228,7 +300,7 @@
+     return;
+   }
+ 
+-  struct mach_port_limits limits = { 1 };
++  struct mach_port_limits limits = { MACH_PORT_QLIMIT_DEFAULT };
+   if (mach_port_set_attributes(task,
+                                port,
+                                MACH_PORT_LIMITS_INFO,

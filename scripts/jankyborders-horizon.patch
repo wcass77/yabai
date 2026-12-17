@@ -1,0 +1,133 @@
+--- a/src/border.h
++++ b/src/border.h
+@@ -13,4 +13,5 @@
+ #define BORDER_STYLE_SQUARE 's'
+ #define BORDER_PADDING 8.0
++#define HORIZON_HELPER_MAX_HEIGHT 50
+ #define BORDER_TSMN 3.27f
+ 
+@@ -66,4 +67,6 @@
+   bool needs_redraw;
+   bool too_small;
++  bool horizon_client;
++  uint64_t title_watch;
+   bool sticky;
+ 
+@@ -94,4 +97,5 @@
+ void border_destroy(struct border* border);
+ 
++bool border_check_too_small(struct border* border, CGRect window_frame);
+ void border_move(struct border* border);
+ void border_update(struct border* border, bool try_async);
+--- a/src/windows.c
++++ b/src/windows.c
+@@ -29,4 +29,28 @@
+ }
+ 
++// WindowServer sometimes omits title notifications. Check only short
++// Horizon windows, and stop when they close or grow. The table is owned
++// by the main loop, so retain only the window ID across the delay.
++static void watch_horizon_title(struct table* windows, struct border* border) {
++  static uint64_t generation;
++  if (!border->horizon_client || border->title_watch
++      || border->target_bounds.size.height > HORIZON_HELPER_MAX_HEIGHT) return;
++  uint64_t ticket = ++generation;
++  border->title_watch = ticket;
++  uint32_t wid = border->target_wid;
++  dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 250 * NSEC_PER_MSEC),
++                 dispatch_get_main_queue(), ^{
++    uint32_t id = wid;
++    struct border* current = table_find(windows, &id);
++    if (!current || current->title_watch != ticket) return;
++    pthread_mutex_lock(&current->mutex);
++    current->title_watch = 0;
++    if (current->too_small != border_check_too_small(current, current->target_bounds))
++      border_update(current, false);
++    watch_horizon_title(windows, current);
++    pthread_mutex_unlock(&current->mutex);
++  });
++}
++
+ bool windows_window_create(struct table* windows, uint32_t wid, uint64_t sid) {
+   bool window_created = false;
+@@ -37,5 +61,5 @@
+   pid_t pid = 0;
+   SLSConnectionGetPID(wid_cid, &pid);
+-  static char pid_name_buffer[PROC_PIDPATHINFO_MAXSIZE];
++  char pid_name_buffer[PROC_PIDPATHINFO_MAXSIZE] = {0};
+   proc_name(pid, pid_name_buffer, sizeof(pid_name_buffer));
+ 
+@@ -58,4 +82,5 @@
+           if (!border) {
+             border = border_create();
++            border->horizon_client = strcmp(pid_name_buffer, "horizon-client") == 0;
+             table_add(windows, &wid, border);
+             window_created = true;
+@@ -79,5 +104,6 @@
+           border->target_wid = wid;
+           border->sid = sid;
+-          border_update(border, false);
++          if (border->horizon_client) windows_window_update(windows, wid);
++          else border_update(border, false);
+           windows_update_notifications(windows);
+         }
+@@ -162,5 +188,13 @@
+ void windows_window_update(struct table* windows, uint32_t wid) {
+   struct border* border = table_find(windows, &wid);
+-  if (border) border_update(border, true);
++  if (!border) return;
++  if (border->horizon_client) {
++    pthread_mutex_lock(&border->mutex);
++    border_update(border, false);
++    watch_horizon_title(windows, border);
++    pthread_mutex_unlock(&border->mutex);
++  } else {
++    border_update(border, true);
++  }
+ }
+ 
+--- a/src/border.c
++++ b/src/border.c
+@@ -21,5 +21,18 @@
+ }
+ 
+-static bool border_check_too_small(struct border* border, CGRect window_frame) {
++extern CGError SLSCopyWindowProperty(int cid, uint32_t wid, CFStringRef key, CFTypeRef* value);
++
++bool border_check_too_small(struct border* border, CGRect window_frame) {
++  // Horizon can leave an invisible, untitled toolbar behind. Keep it
++  // tracked so a resize or title change can make it eligible again.
++  if (border->horizon_client && window_frame.size.height <= HORIZON_HELPER_MAX_HEIGHT) {
++    CFTypeRef title = NULL;
++    SLSCopyWindowProperty(border->cid, border->target_wid, CFSTR("kCGSWindowTitle"), &title);
++    if (!title) return true;
++    bool empty = CFGetTypeID(title) == CFStringGetTypeID() && CFStringGetLength(title) == 0;
++    CFRelease(title);
++    if (empty) return true;
++  }
++
+   CGRect smallest_rect = CGRectInset(window_frame, 1.0, 1.0);
+   if (smallest_rect.size.width < 2.f * border->inner_radius
+@@ -350,5 +363,5 @@
+ void border_move(struct border* border) {
+   pthread_mutex_lock(&border->mutex);
+-  if (border->external_proxy_wid) {
++  if (border->external_proxy_wid || (border->horizon_client && border->too_small)) {
+     pthread_mutex_unlock(&border->mutex);
+     return;
+--- a/src/events.c
++++ b/src/events.c
+@@ -61,4 +61,13 @@
+ 
+   if (is_own_window(cid, wid)) return;
++
++  // Recheck previously hidden Horizon helpers even if their size did not change.
++  if (event == EVENT_WINDOW_TITLE || event == EVENT_WINDOW_UNHIDE) {
++    struct border* border = table_find(windows, &wid);
++    if (border && border->horizon_client) {
++      windows_window_update(windows, wid);
++      if (event == EVENT_WINDOW_UNHIDE) return;
++    }
++  }
+ 
+   if (event == EVENT_WINDOW_MOVE) {

@@ -81,6 +81,24 @@ When a managed window in a scroll space receives focus, yabai updates the focuse
 
 If the space is visible, yabai flushes the new geometry immediately. If the space is not visible, it marks the view dirty and applies the layout when needed.
 
+With `window_animation_duration` set to `0`, yabai moves columns starting from the incoming side of the viewport. It checks live window bounds, skips unchanged windows, and only sets the position when the size is already correct.
+
+For position changes, yabai uses the scripting addition to move window groups directly so the applications do not have to process separate requests before the next screen refresh. It falls back to Accessibility if the move cannot be verified, the scripting addition is unavailable, or the target spans multiple displays. No animation or delay is added.
+
+### Optional JankyBorders coordination
+
+For instant focus changes that move the viewport, yabai sends the IDs of the moving columns and the destination focus to JankyBorders before and after positioning the windows. The local JankyBorders patch hides those outlines, redraws them in place, and schedules the reveal 8 ms later so the previous focus color does not flash. The windows do not wait for the border. If the end message is missed, a 50 ms timer restores the outlines. A new switch supersedes the previous timer.
+
+Build the optional companion with `scripts/build-scroll-borders.sh` from this checkout. It verifies the JankyBorders v1.8.4 source archive, applies the scroll and Horizon patches, runs the Horizon regression checks, and installs a separate signed executable at `~/.local/libexec/yabai/borders`. An optional argument supplies a local copy of the source archive. Launch that executable from `yabairc` with the usual border settings. Stop the previous borders instance first, since a second invocation only updates its settings.
+
+Stock JankyBorders ignores the new messages. To revert, stop the companion and launch the Homebrew executable with the same arguments. Neither animated transitions nor other layouts send the scroll messages.
+
+### Horizon helper windows
+
+The same local build includes `scripts/jankyborders-horizon.patch`. On all layouts, JankyBorders suppresses the outline for `horizon-client` windows at most 50 points tall when WindowServer reports an empty or missing title. This covers the invisible 380 × 40 toolbar that can leave a gray box after a session. It leaves normal Horizon desktop windows and other apps alone.
+
+The renderer keeps tracking the helper so the border can return when the window grows or gains a title. macOS may omit title events, so it also rechecks the title every 250 ms while a short Horizon window exists. The check stops when the window grows or closes.
+
 ## Insertion Behavior
 
 When a window becomes managed in a scroll space, yabai creates a new column for it.
@@ -171,9 +189,7 @@ The normal `windows`, `first-window`, and `last-window` fields use scroll column
 
 ## Runtime Relayout
 
-If a scroll-managed window moves or resizes outside yabai's own animation, yabai compares the observed frame against the expected scroll geometry. If the window is still animating toward the expected position, relayout is deferred. Otherwise, the scroll view is flushed again.
-
-This keeps scroll layout from fighting its own animations while still correcting windows that drift out of place.
+On a move notification, yabai compares the observed position with the column's target, including padding and edge peeks. On a resize notification, it also compares the size. Matching notifications do not trigger another layout pass. If a window drifts out of place, yabai reapplies the layout unless an animation is already taking it to the target. Hidden spaces wait until they become visible.
 
 ## Example Keybindings
 
