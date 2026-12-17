@@ -1,4 +1,5 @@
 extern int g_connection;
+extern mach_port_t g_bs_port;
 extern struct display_manager g_display_manager;
 extern struct space_manager g_space_manager;
 extern struct window_manager g_window_manager;
@@ -229,6 +230,7 @@ static float scroll_view_adjust_window_x(struct scroll_view *scroll, struct scro
 
 static void scroll_view_update(struct view *view)
 {
+    view->scroll.focus_changed = false;
     uint32_t did = space_display_id(view->sid);
     CGRect frame = display_bounds_constrained(did, false);
     view->scroll.area = area_from_cgrect(frame);
@@ -269,26 +271,118 @@ static void scroll_view_update(struct view *view)
     view_set_flag(view, VIEW_IS_DIRTY);
 }
 
-static void scroll_view_capture_windows(struct view *view, struct window_capture **window_list)
+struct area view_scroll_column_area(struct view *view, int index)
 {
-    for (int i = 0; i < scroll_column_count(view); ++i) {
-        struct scroll_column *column = &view->scroll.column_list[i];
+    struct scroll_column *column = &view->scroll.column_list[index];
+    return (struct area) {
+        .x = scroll_view_adjust_window_x(&view->scroll, column),
+        .y = view->scroll.area.y + column->y,
+        .w = column->w,
+        .h = column->h
+    };
+}
+
+static int scroll_view_flush_index(struct view *view, int i)
+{
+    // Move incoming columns first. AX writes to different apps can land on
+    // different display frames even with WindowServer updates disabled.
+    return view->scroll.viewport_x > view->scroll.flushed_viewport_x ? scroll_column_count(view) - 1 - i : i;
+}
+
+static void scroll_view_apply_area(struct window *window, struct area area)
+{
+    // The AX event cache can still describe the previous viewport during rapid reversals.
+    CGRect frame;
+    if (SLSGetWindowBounds(g_connection, window->id, &frame) != kCGErrorSuccess ||
+        !CGSizeEqualToSize(frame.size, CGSizeMake(area.w, area.h))) {
+        window_manager_set_window_frame(window, area.x, area.y, area.w, area.h);
+        return;
+    }
+
+    CGPoint origin = CGPointMake(roundf(area.x), roundf(area.y));
+    if (CGPointEqualToPoint(frame.origin, origin)) return;
+
+    // AX position changes can be presented out of order across apps. Move the
+    // window group directly when possible, but avoid reassigning it to another
+    // display when an edge peek straddles two screens.
+    uint32_t display_count = 0;
+    CGRect target = { origin, frame.size };
+    if (CGGetDisplaysWithRect(target, 0, NULL, &display_count) == kCGErrorSuccess && display_count == 1 &&
+        scripting_addition_move_window(window->id, origin.x, origin.y) &&
+        SLSGetWindowBounds(g_connection, window->id, &frame) == kCGErrorSuccess &&
+        CGPointEqualToPoint(frame.origin, origin)) return;
+
+    AX_ENHANCED_UI_WORKAROUND(window->application->ref, {
+        window_manager_move_window(window, area.x, area.y);
+    });
+}
+
+// Optional extension to JankyBorders' animation port. Stock builds ignore
+// this payload. Neither message may block the window manager on the renderer.
+struct scroll_border_message
+{
+    uint32_t event;
+    uint32_t focus;
+    uint32_t count;
+    uint32_t windows[512];
+};
+
+static bool scroll_view_border_message(struct view *view, struct scroll_border_message *msg)
+{
+    struct scroll_view *scroll = &view->scroll;
+    int count = scroll_column_count(view);
+    if (!scroll->focus_changed || scroll->viewport_x == scroll->flushed_viewport_x ||
+        !in_range_ie(scroll->focused_index, 0, count)) return false;
+
+    struct scroll_view previous = *scroll;
+    previous.viewport_x = scroll->flushed_viewport_x;
+    msg->event = 0x53435231; // SCR1
+    msg->focus = scroll->column_list[scroll->focused_index].window_id;
+    msg->count = 0;
+    for (int i = 0; i < count; ++i) {
+        struct scroll_column *column = &scroll->column_list[i];
+        if (scroll_view_adjust_window_x(&previous, column) == scroll_view_adjust_window_x(scroll, column)) continue;
+        if (msg->count == array_count(msg->windows)) return false;
+        msg->windows[msg->count++] = column->window_id;
+    }
+    return msg->count > 0;
+}
+
+static void scroll_view_flush(struct view *view)
+{
+    int count = scroll_column_count(view);
+    bool animate = g_window_manager.window_animation_duration != 0;
+    struct window_capture *window_list = NULL;
+
+    struct scroll_border_message borders = {0};
+    mach_port_t port = MACH_PORT_NULL;
+    bool notified = !animate && g_bs_port && scroll_view_border_message(view, &borders) &&
+                    bootstrap_look_up(g_bs_port, "git.felix.jbevent", &port) == KERN_SUCCESS &&
+                    mach_send(port, &borders, sizeof(borders), MACH_SEND_TIMEOUT);
+
+    if (!animate && count > 1) SLSDisableUpdate(g_connection);
+    for (int i = 0; i < count; ++i) {
+        int index = scroll_view_flush_index(view, i);
+        struct scroll_column *column = &view->scroll.column_list[index];
         struct window *window = window_manager_find_window(&g_window_manager, column->window_id);
         if (!window) continue;
 
-        float fx = scroll_view_adjust_window_x(&view->scroll, column);
-        float fy = view->scroll.area.y + column->y;
-        float fw = column->w;
-        float fh = column->h;
-
-        ts_buf_push(*window_list, ((struct window_capture) {
-            .window = window,
-            .x = fx,
-            .y = fy,
-            .w = fw,
-            .h = fh
-        }));
+        struct area area = view_scroll_column_area(view, index);
+        if (animate) {
+            ts_buf_push(window_list, ((struct window_capture) { window, area.x, area.y, area.w, area.h }));
+        } else {
+            scroll_view_apply_area(window, area);
+        }
     }
+    if (notified) {
+        borders.event = 0x53435232; // SCR2
+        mach_send(port, &borders, sizeof(borders), MACH_SEND_TIMEOUT);
+    }
+    if (port) mach_port_deallocate(mach_task_self(), port);
+    if (!animate && count > 1) SLSReenableUpdate(g_connection);
+    if (window_list) window_manager_animate_window_list(window_list, ts_buf_len(window_list));
+    view->scroll.flushed_viewport_x = view->scroll.viewport_x;
+    view->scroll.focus_changed = false;
 }
 
 static void area_make_pair(enum window_node_split split, int gap, float ratio, struct area *parent_area, struct area *left_area, struct area *right_area)
@@ -1222,13 +1316,8 @@ bool view_resize_window(struct view *view, uint32_t window_id, int direction, fl
     return true;
 }
 
-bool view_set_focused_window(struct view *view, uint32_t window_id)
+static bool scroll_view_select_column(struct view *view, int index)
 {
-    if (!view_is_scroll_layout(view)) return false;
-
-    int index = scroll_view_find_column_index(view, window_id);
-    if (index == -1) return false;
-
     int previous_index = view->scroll.focused_index;
     float previous_viewport_x = view->scroll.viewport_x;
     scroll_view_center_on_index(view, index);
@@ -1237,8 +1326,16 @@ bool view_set_focused_window(struct view *view, uint32_t window_id)
         return false;
     }
 
+    view->scroll.focus_changed = true;
     view_set_flag(view, VIEW_IS_DIRTY);
     return true;
+}
+
+bool view_set_focused_window(struct view *view, uint32_t window_id)
+{
+    if (!view_is_scroll_layout(view)) return false;
+    int index = scroll_view_find_column_index(view, window_id);
+    return index != -1 && scroll_view_select_column(view, index);
 }
 
 uint32_t view_find_focus_successor(struct view *view, struct area removed_area)
@@ -1279,9 +1376,7 @@ bool view_scroll_step(struct view *view, int direction)
     if (direction == DIR_WEST) --index;
     if (!in_range_ie(index, 0, scroll_column_count(view))) return false;
 
-    scroll_view_center_on_index(view, index);
-    view_set_flag(view, VIEW_IS_DIRTY);
-    return true;
+    return scroll_view_select_column(view, index);
 }
 
 bool view_is_invalid(struct view *view)
@@ -1298,9 +1393,7 @@ void view_flush(struct view *view)
 {
     if (space_is_visible(view->sid)) {
         if (view_is_scroll_layout(view)) {
-            struct window_capture *window_list = NULL;
-            scroll_view_capture_windows(view, &window_list);
-            if (window_list) window_manager_animate_window_list(window_list, ts_buf_len(window_list));
+            scroll_view_flush(view);
         } else {
             window_node_flush(view->root);
         }

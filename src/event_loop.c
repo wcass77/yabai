@@ -44,21 +44,30 @@ static void flush_dirty_visible_views(struct view **view_list, int view_count)
     }
 }
 
-static bool should_defer_scroll_relayout(struct view *view, struct window *window, CGRect target_frame, bool include_size)
+static bool scroll_frame_matches(struct area target, CGRect frame, bool include_size)
 {
-    if (!space_is_visible(view->sid)) return true;
+    return !AX_DIFF(target.x, frame.origin.x) && !AX_DIFF(target.y, frame.origin.y) &&
+           (!include_size || (!AX_DIFF(target.w, frame.size.width) && !AX_DIFF(target.h, frame.size.height)));
+}
 
-    if (include_size) {
-        return window_manager_is_window_animating_to_frame(&g_window_manager, window->id,
-                                                           target_frame.origin.x,
-                                                           target_frame.origin.y,
-                                                           target_frame.size.width,
-                                                           target_frame.size.height);
+static void handle_scroll_frame_change(struct view *view, struct window *window, bool include_size)
+{
+    int index = view_find_window_index(view, window->id);
+    if (index == -1) return;
+
+    struct area target = view_scroll_column_area(view, index);
+    if (scroll_frame_matches(target, window->frame, include_size)) return;
+
+    if (!space_is_visible(view->sid)) {
+        view_set_flag(view, VIEW_IS_DIRTY);
+        return;
     }
 
-    return window_manager_is_window_animating_to_origin(&g_window_manager, window->id,
-                                                        target_frame.origin.x,
-                                                        target_frame.origin.y);
+    if (include_size
+        ? window_manager_is_window_animating_to_frame(&g_window_manager, window->id, target.x, target.y, target.w, target.h)
+        : window_manager_is_window_animating_to_origin(&g_window_manager, window->id, target.x, target.y)) return;
+
+    view_flush(view);
 }
 
 static void window_did_receive_focus(struct window_manager *wm, struct mouse_state *ms, struct window *window)
@@ -774,12 +783,7 @@ static EVENT_HANDLER(WINDOW_MOVED)
             if (view) {
                 struct window_node *node = view_find_window_node(view, window->id);
                 if (view->layout == VIEW_SCROLL) {
-                    CGRect target_frame = { .origin = new_origin };
-                    if (should_defer_scroll_relayout(view, window, target_frame, false)) {
-                        view_set_flag(view, VIEW_IS_DIRTY);
-                    } else {
-                        view_flush(view);
-                    }
+                    handle_scroll_frame_change(view, window, false);
                 } else if (node && (AX_DIFF(node->area.x, new_origin.x) ||
                                     AX_DIFF(node->area.y, new_origin.y))
                                 &&
@@ -878,13 +882,9 @@ static EVENT_HANDLER(WINDOW_RESIZED)
             if (!g_mouse_state.window || g_mouse_state.window != window) {
                 struct view *view = window_manager_find_managed_window(&g_window_manager, window);
                 if (view) {
-                struct window_node *node = view_find_window_node(view, window->id);
+                    struct window_node *node = view_find_window_node(view, window->id);
                     if (view->layout == VIEW_SCROLL) {
-                        if (should_defer_scroll_relayout(view, window, new_frame, true)) {
-                            view_set_flag(view, VIEW_IS_DIRTY);
-                        } else {
-                            view_flush(view);
-                        }
+                        handle_scroll_frame_change(view, window, true);
                     } else if (node && (AX_DIFF(node->area.x, new_frame.origin.x)   ||
                                         AX_DIFF(node->area.y, new_frame.origin.y)   ||
                                         AX_DIFF(node->area.w, new_frame.size.width) ||

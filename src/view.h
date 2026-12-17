@@ -204,6 +204,8 @@ struct scroll_view
     struct scroll_column *column_list;
     struct area area;
     float viewport_x;
+    float flushed_viewport_x;
+    bool focus_changed;
     int focused_index;
 };
 
@@ -275,6 +277,7 @@ bool view_swap_window_order(struct view *view, uint32_t a_id, uint32_t b_id);
 bool view_warp_window_order(struct view *view, uint32_t a_id, uint32_t b_id);
 bool view_resize_window(struct view *view, uint32_t window_id, int direction, float dx, float dy);
 bool view_set_focused_window(struct view *view, uint32_t window_id);
+struct area view_scroll_column_area(struct view *view, int index);
 bool view_scroll_step(struct view *view, int direction);
 uint32_t view_find_focus_successor(struct view *view, struct area removed_area);
 

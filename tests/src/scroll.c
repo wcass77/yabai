@@ -76,6 +76,81 @@ TEST_FUNC(scroll_viewport_centering_and_edge_peek,
     buf_free(view.scroll.column_list);
 });
 
+TEST_FUNC(scroll_flush_moves_incoming_columns_first,
+{
+    struct view view = {0};
+    view.layout = VIEW_SCROLL;
+    view.scroll.area.w = 300;
+    view.scroll.focused_index = 0;
+    for (int i = 0; i < 3; ++i) {
+        buf_push(view.scroll.column_list, ((struct scroll_column) { .window_id = i+1, .x = 295*i, .w = 280 }));
+    }
+
+    view_scroll_step(&view, DIR_EAST);
+    TEST_CHECK(scroll_view_flush_index(&view, 0), 2);
+    TEST_CHECK(scroll_view_flush_index(&view, 1), 1);
+    TEST_CHECK(scroll_view_flush_index(&view, 2), 0);
+
+    view.scroll.flushed_viewport_x = view.scroll.viewport_x;
+    view_scroll_step(&view, DIR_WEST);
+    TEST_CHECK(scroll_view_flush_index(&view, 0), 0);
+    TEST_CHECK(scroll_view_flush_index(&view, 1), 1);
+    TEST_CHECK(scroll_view_flush_index(&view, 2), 2);
+
+    buf_free(view.scroll.column_list);
+})
+
+TEST_FUNC(scroll_notifications_match_padded_and_peeking_columns,
+{
+    struct view view = {0};
+    view.layout = VIEW_SCROLL;
+    view.scroll.area = ((struct area) { 15, 49, 300, 100 });
+    view.scroll.viewport_x = 350;
+    buf_push(view.scroll.column_list, ((struct scroll_column) { .x = 0, .w = 280, .h = 100 }));
+    buf_push(view.scroll.column_list, ((struct scroll_column) { .x = 360.5f, .w = 280, .h = 100 }));
+    buf_push(view.scroll.column_list, ((struct scroll_column) { .x = 680, .w = 280, .h = 100 }));
+
+    TEST_CHECK(scroll_frame_matches(view_scroll_column_area(&view, 0), CGRectMake(-257, 49, 280, 100), true), true);
+    TEST_CHECK(scroll_frame_matches(view_scroll_column_area(&view, 2), CGRectMake(307, 49, 280, 100), true), true);
+
+    struct area target = view_scroll_column_area(&view, 1);
+    TEST_CHECK(scroll_frame_matches(target, CGRectMake(26, 49, 280, 100), true), true);
+    TEST_CHECK(scroll_frame_matches(target, CGRectMake(26, 49, 200, 100), false), true);
+    TEST_CHECK(scroll_frame_matches(target, CGRectMake(26, 49, 200, 100), true), false);
+    TEST_CHECK(scroll_frame_matches(target, CGRectMake(15, 49, 280, 100), false), false);
+    TEST_CHECK(scroll_frame_matches(target, CGRectMake(26, 59, 280, 100), true), false);
+
+    buf_free(view.scroll.column_list);
+})
+
+TEST_FUNC(scroll_border_batch_tracks_only_moving_columns,
+{
+    struct view view = {0};
+    view.layout = VIEW_SCROLL;
+    view.scroll.area.w = 300;
+    for (int i = 0; i < 5; ++i) {
+        buf_push(view.scroll.column_list, ((struct scroll_column) { .window_id = i+1, .x = 295*i, .w = 280 }));
+    }
+
+    struct scroll_border_message msg = {0};
+    TEST_CHECK(scroll_view_border_message(&view, &msg), false);
+    TEST_CHECK(view_scroll_step(&view, DIR_EAST), true);
+    TEST_CHECK(scroll_view_border_message(&view, &msg), true);
+    TEST_CHECK((int) msg.focus, 2);
+    TEST_CHECK((int) msg.count, 2);
+    TEST_CHECK((int) msg.windows[0], 1);
+    TEST_CHECK((int) msg.windows[1], 2);
+
+    view.scroll.flushed_viewport_x = view.scroll.viewport_x;
+    TEST_CHECK(scroll_view_border_message(&view, &msg), false);
+    TEST_CHECK(view_set_focused_window(&view, 5), true);
+    TEST_CHECK(scroll_view_border_message(&view, &msg), true);
+    TEST_CHECK((int) msg.focus, 5);
+    view.scroll.focus_changed = false;
+    TEST_CHECK(scroll_view_border_message(&view, &msg), false);
+    buf_free(view.scroll.column_list);
+})
+
 TEST_FUNC(scroll_focus_index_after_removal,
 {
     TEST_CHECK(scroll_view_focus_index_after_removal(3, 1, 1), 1);

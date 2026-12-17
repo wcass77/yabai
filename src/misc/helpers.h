@@ -201,7 +201,7 @@ static inline void socket_close(int sockfd)
     close(sockfd);
 }
 
-static inline void mach_send(mach_port_t port, void *data, uint32_t size)
+static inline bool mach_send(mach_port_t port, void *data, uint32_t size, mach_msg_option_t options)
 {
     struct {
         mach_msg_header_t header;
@@ -219,7 +219,7 @@ static inline void mach_send(mach_port_t port, void *data, uint32_t size)
     msg.descriptor.deallocate   = false;
     msg.descriptor.type         = MACH_MSG_OOL_DESCRIPTOR;
 
-    mach_msg(&msg.header, MACH_SEND_MSG, sizeof(msg), 0, 0, 0, 0);
+    return mach_msg(&msg.header, MACH_SEND_MSG | options, sizeof(msg), 0, 0, 0, 0) == MACH_MSG_SUCCESS;
 }
 
 static inline char *json_optional_bool(int value)

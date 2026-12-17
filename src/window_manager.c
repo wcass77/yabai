@@ -463,7 +463,7 @@ static inline void window_manager_notify_jankyborders(struct window_animation *a
             ++data.count;
         }
 
-        mach_send(port, &data, sizeof(data));
+        mach_send(port, &data, sizeof(data), MACH_MSG_OPTION_NONE);
         if (wait) usleep(20000);
     }
 }

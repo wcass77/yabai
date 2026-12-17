@@ -23,6 +23,9 @@ typedef TEST_SIG(function);
     TEST_ENTRY(bsp_focus_successor_covers_removed_area)        \
     TEST_ENTRY(scroll_window_order_navigation)                 \
     TEST_ENTRY(scroll_viewport_centering_and_edge_peek)        \
+    TEST_ENTRY(scroll_flush_moves_incoming_columns_first)      \
+    TEST_ENTRY(scroll_notifications_match_padded_and_peeking_columns) \
+    TEST_ENTRY(scroll_border_batch_tracks_only_moving_columns) \
     TEST_ENTRY(scroll_focus_index_after_removal)               \
     TEST_ENTRY(scroll_focus_state_is_idempotent)               \
     TEST_ENTRY(scroll_step_rejects_unsupported_directions)     \
