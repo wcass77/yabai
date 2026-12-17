@@ -103,7 +103,8 @@ void event_signal_flush(void)
         }
     }
 
-    exit(EXIT_SUCCESS);
+    fflush(stdout);
+    _exit(EXIT_SUCCESS);
 }
 
 void event_signal_push(enum signal_type type, void *context)

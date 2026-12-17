@@ -11,16 +11,21 @@ static int exec_test_child_status(bool close_inherited_fds)
     int pipefd[2];
     if (pipe(pipefd) == -1) return -1;
 
-    // Mimic an accepted client socket: open and not marked close-on-exec.
-    dup2(pipefd[1], EXEC_TEST_FD);
-    fcntl(EXEC_TEST_FD, F_SETFD, 0);
+    //
+    // Exits 0 if descriptor 9 is closed and stderr is still open, 1 if descriptor 9 leaked,
+    // and 3 if stderr was dropped. A subshell keeps a failed redirect from aborting dash.
+    //
 
-    // Exits 0 only if descriptor 9 is closed in the executed process.
-    char *argv[] = { "/bin/sh", "-c", "if : 2>/dev/null >&9; then exit 1; fi; exit 0", NULL };
+    char *argv[] = { "/bin/sh", "-c", "if (true >&9) 2>/dev/null; then exit 1; fi; (true >&2) || exit 3; exit 0", NULL };
 
     fflush(stdout);
     pid_t pid = fork();
     if (pid == 0) {
+        // Mimic an accepted client socket: open and not close-on-exec. Done in the child so
+        // the test runner's own descriptor table is untouched.
+        if (dup2(pipefd[1], EXEC_TEST_FD) == -1) _exit(126);
+        fcntl(EXEC_TEST_FD, F_SETFD, 0);
+
         if (close_inherited_fds) {
             exec_without_inherited_fds(argv);
         } else {
@@ -29,12 +34,14 @@ static int exec_test_child_status(bool close_inherited_fds)
         _exit(127);
     }
 
-    close(EXEC_TEST_FD);
     close(pipefd[0]);
     close(pipefd[1]);
+    if (pid == -1) return -1;
 
     int status = -1;
-    if (pid == -1 || waitpid(pid, &status, 0) != pid) return -1;
+    pid_t result;
+    while ((result = waitpid(pid, &status, 0)) == -1 && errno == EINTR) {}
+    if (result != pid) return -1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 

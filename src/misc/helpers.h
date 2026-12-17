@@ -473,17 +473,31 @@ static inline void exec_without_inherited_fds(char **argv)
     extern char **environ;
 
     posix_spawnattr_t attr;
-    posix_spawnattr_init(&attr);
-    posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT);
+    if (posix_spawnattr_init(&attr) != 0) return;
 
     posix_spawn_file_actions_t actions;
-    posix_spawn_file_actions_init(&actions);
-    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd) {
-        if (fcntl(fd, F_GETFD) != -1) posix_spawn_file_actions_addinherit_np(&actions, fd);
+    if (posix_spawn_file_actions_init(&actions) != 0) {
+        posix_spawnattr_destroy(&attr);
+        return;
     }
 
-    posix_spawn(NULL, argv[0], &actions, &attr, argv, environ);
+    if (posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETEXEC | POSIX_SPAWN_CLOEXEC_DEFAULT) != 0) goto out;
 
+    //
+    // NOTE(wcass77): Inheriting clears close-on-exec, so skip a standard descriptor that is
+    // already close-on-exec. If yabai started with stdio closed, that slot may hold the lock
+    // file or a client socket.
+    //
+
+    for (int fd = STDIN_FILENO; fd <= STDERR_FILENO; ++fd) {
+        int flags = fcntl(fd, F_GETFD);
+        if (flags == -1 || (flags & FD_CLOEXEC)) continue;
+        if (posix_spawn_file_actions_addinherit_np(&actions, fd) != 0) goto out;
+    }
+
+    posix_spawnp(NULL, argv[0], &actions, &attr, argv, environ);
+
+out:
     posix_spawn_file_actions_destroy(&actions);
     posix_spawnattr_destroy(&attr);
 }
